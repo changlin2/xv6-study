@@ -286,6 +286,10 @@ kfork(void)
   np->cwd = idup(p->cwd);
 
   safestrcpy(np->name, p->name, sizeof(p->name));
+  
+  //add
+  np->interpose_mask = p->interpose_mask;
+  safestrcpy(np->allow_path, p->allow_path, sizeof(p->allow_path));
 
   pid = np->pid;
 
