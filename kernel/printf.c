@@ -149,3 +149,23 @@ printfinit(void)
 {
   initlock(&pr.lock, "pr");
 }
+
+void
+backtrace(void)
+{
+  printf("backtrace:\n");
+
+  uint64 fp = r_fp();
+
+  struct proc *p = myproc();
+
+  uint64 stack_bottom = (uint64)p->kstack + PGSIZE;
+  uint64 stack_top = stack_bottom - PGSIZE;
+
+  while(fp >= stack_top && fp < stack_bottom){
+    uint64 ra = *(uint64 *)(fp - 8);
+    printf("0x%lx\n", ra);
+
+    fp = *(uint64 *)(fp - 16);
+  }
+}
