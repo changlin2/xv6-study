@@ -23,9 +23,14 @@ struct {
   struct run *freelist;
 } kmem;
 
+uint8 refcount[(PHYSTOP - KERNBASE) / PGSIZE];
+// uint8 refcount[1000];
+
 void
 kinit()
 {
+  printf("refcount size: %ld\n", sizeof(refcount));
+  memset(refcount, 0, sizeof(refcount));
   initlock(&kmem.lock, "kmem");
   freerange(end, (void*)PHYSTOP);
 }
@@ -51,12 +56,18 @@ kfree(void *pa)
   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
     panic("kfree");
 
-  // Fill with junk to catch dangling refs.
-  memset(pa, 1, PGSIZE);
-
-  r = (struct run*)pa;
-
   acquire(&kmem.lock);
+  int idx = PA2INDEX(pa);
+  if(refcount[idx] > 1){
+    refcount[idx]--;
+    release(&kmem.lock);
+    return;
+  }
+  refcount[idx] = 0;
+
+    // Fill with junk to catch dangling refs.
+  memset(pa, 1, PGSIZE);
+  r = (struct run*)pa;
   r->next = kmem.freelist;
   kmem.freelist = r;
   release(&kmem.lock);
@@ -72,11 +83,37 @@ kalloc(void)
 
   acquire(&kmem.lock);
   r = kmem.freelist;
-  if(r)
+  if(r){
     kmem.freelist = r->next;
+    refcount[PA2INDEX(r)] = 1;
+  }
   release(&kmem.lock);
 
   if(r)
     memset((char*)r, 5, PGSIZE); // fill with junk
   return (void*)r;
+}
+
+void
+incref(void* pa)
+{
+  acquire(&kmem.lock);
+  refcount[PA2INDEX(pa)]++;
+  release(&kmem.lock);
+}
+
+void
+decref(void* pa)
+{
+  acquire(&kmem.lock);
+  int idx = PA2INDEX(pa);
+  if(refcount[idx] > 0){
+    refcount[idx]--;
+    // if(refcount[idx] == 0){
+    //   // printf("decref: pa=%p now free\n", pa);
+    // }else{
+    //     printf("decref error: pa=%p already zero!\n", pa);
+    // }
+  }
+  release(&kmem.lock);
 }
