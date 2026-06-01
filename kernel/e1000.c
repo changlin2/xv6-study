@@ -9,9 +9,13 @@
 
 #define TX_RING_SIZE 16
 static struct tx_desc tx_ring[TX_RING_SIZE] __attribute__((aligned(16)));
+// static char* tx_buffers[TX_RING_SIZE];
 
 #define RX_RING_SIZE 16
 static struct rx_desc rx_ring[RX_RING_SIZE] __attribute__((aligned(16)));
+// static char* rx_buffers[RX_RING_SIZE];
+
+#define NULL ((void*)0)
 
 // remember where the e1000's registers live.
 static volatile uint32 *regs;
@@ -88,6 +92,18 @@ e1000_init(uint32 *xregs)
   regs[E1000_RDTR] = 0; // interrupt after every received packet (no timer)
   regs[E1000_RADV] = 0; // interrupt after every packet (no timer)
   regs[E1000_IMS] = (1 << 7); // RXDW -- Receiver Descriptor Write Back
+
+  // for(int i = 0; i < TX_RING_SIZE; i++){
+  //   tx_buffers[i] = NULL;
+  // }
+
+  //   for(i = 0; i < RX_RING_SIZE; i++){
+  //   rx_buffers[i] = kalloc();
+  //   if(!rx_buffers[i])
+  //     panic("e1000: out of memory for rx buffers");
+  //   rx_ring[i].addr = (uint64)rx_buffers[i]
+  //   rx_ring[i].status = 0;
+  // }
 }
 
 int
@@ -104,8 +120,38 @@ e1000_transmit(char *buf, int len)
   // return -1 on failure (e.g., there is no descriptor available)
   // so that the caller knows to free buf.
   //
+  acquire(&e1000_lock);
 
+  uint32 idx = regs[E1000_TDT];
+  struct tx_desc *desc = &tx_ring[idx];
+
+  if(!(desc->status & E1000_TXD_STAT_DD)){
+    release(&e1000_lock);
+    return -1;
+  }
+
+  // if(tx_buffers[idx] != NULL){
+  //   kfree(tx_buffers[idx]);
+  //   tx_buffers[idx] = NULL;
+  // }
+  if(desc->addr != 0){
+    kfree((char*)desc->addr);
+  }
+
+  desc->addr = (uint64)buf;
+  desc->length = len;
+  desc->cmd = E1000_TXD_CMD_EOP | E1000_TXD_CMD_RS;
+  desc->status = 0;
+  desc->cso = 0;
+  desc->css = 0;
+  desc->special = 0;
   
+  // tx_buffers[idx] = buf;
+  idx = (idx + 1) % TX_RING_SIZE;
+  regs[E1000_TDT] = idx;
+
+  release(&e1000_lock);
+
   return 0;
 }
 
@@ -119,6 +165,28 @@ e1000_recv(void)
   // Create and deliver a buf for each packet (using net_rx()).
   //
 
+  while(1){
+    uint32 rdt = regs[E1000_RDT];
+    uint32 idx = (rdt + 1) % RX_RING_SIZE;
+    struct rx_desc *desc = &rx_ring[idx];
+
+    if(!(desc->status & E1000_RXD_STAT_DD)) break;
+
+    char *buf = (char *)desc->addr;
+    int len = desc->length;
+
+    net_rx(buf, len);
+
+    char *new_buf = kalloc();
+    if(!new_buf){
+      panic("e1000_recv: kalloc failed");
+    }
+
+    desc->addr = (uint64)new_buf;
+    desc->status = 0;
+
+    regs[E1000_RDT] = idx;
+  }
 }
 
 void
