@@ -125,3 +125,26 @@ struct dns_data {
   uint32 ttl;
   uint16 len;
 } __attribute__((packed));
+
+#ifdef __KERNEL__
+#include "spinlock.h"
+
+#define MAX_SOCKETS 16
+#define RECV_QUEUE_SIZE 16
+
+struct socket {
+  int bound;
+  int port;
+
+  char *recv_data[RECV_QUEUE_SIZE];
+  int recv_len[RECV_QUEUE_SIZE];
+  int recv_head;
+  int recv_tail;
+  int recv_cnt;
+
+  struct spinlock lock;
+};
+
+extern struct socket sockets[MAX_SOCKETS];
+
+#endif
